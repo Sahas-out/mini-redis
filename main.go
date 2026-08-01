@@ -13,6 +13,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", ":6379", "host:port to listen on")
+	maxMemory := flag.Int64("maxmemory", 64<<20, "value bytes to hold before evicting least-recently-used keys; 0 for unbounded")
 	flag.Parse()
 
 	// The first SIGINT/SIGTERM cancels ctx and starts a graceful shutdown; a
@@ -21,7 +22,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := server.New(*addr).Run(ctx); err != nil {
+	if err := server.New(*addr, *maxMemory).Run(ctx); err != nil {
 		slog.Error("server failed", "err", err)
 		os.Exit(1)
 	}

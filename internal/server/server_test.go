@@ -19,7 +19,7 @@ func start(t *testing.T) net.Addr {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := New("127.0.0.1:0")
+	srv := New("127.0.0.1:0", 0) // unbounded: these tests are about the plumbing, not eviction
 
 	done := make(chan struct{})
 	go func() {
@@ -343,7 +343,7 @@ func TestStalledClientDoesNotStallOthers(t *testing.T) {
 // serve exists for.
 func TestShutdownWithIdleClient(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := New("127.0.0.1:0")
+	srv := New("127.0.0.1:0", 0) // unbounded: these tests are about the plumbing, not eviction
 
 	done := make(chan struct{})
 	go func() {

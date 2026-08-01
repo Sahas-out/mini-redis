@@ -36,9 +36,11 @@ type Store struct {
 	results []resp.Result
 }
 
-func NewStore() *Store {
+// NewStore builds a store whose cache is bounded by limit value-bytes. A limit
+// of zero disables eviction.
+func NewStore(limit int64) *Store {
 	return &Store{
-		data:       cache.New(),
+		data:       cache.New(limit),
 		register:   make(chan *Conn, registryBuffer),
 		unregister: make(chan *Conn, registryBuffer),
 		wakeup:     make(chan struct{}, 1),

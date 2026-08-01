@@ -32,8 +32,10 @@ type Server struct {
 	wg sync.WaitGroup
 }
 
-func New(addr string) *Server {
-	return &Server{addr: addr, store: NewStore(), ready: make(chan struct{})}
+// New builds a server bound to addr, whose cache holds at most limit value-bytes
+// before it starts evicting. A limit of zero means unbounded.
+func New(addr string, limit int64) *Server {
+	return &Server{addr: addr, store: NewStore(limit), ready: make(chan struct{})}
 }
 
 // Ready is closed once the server is listening. Addr is meaningful from that
@@ -139,6 +141,9 @@ func (s *Server) serve(ctx context.Context, socket net.Conn) {
 // down (any goroutine may make it, once), cancel is the *broadcast*, and Close
 // is the *destruction*. Collapsing any two of them puts a close back in a race
 // with a read or a write.
+// my : there are multiple go routines attached to connection which needs to be stopped so as
+// my : a go routine for example stuck on syscall block of reading from socket cannot cannot know a cancel function call made by another go routine
+// my : thats why we do a channel done which first makes blocks reading from socket using setDeadline and then the cancel function is called to notify the other goroutines as well to stop
 func (s *Server) reap(connCtx context.Context, c *Conn) {
 	select {
 	// my : c.done case connection itself asked to close other case is SIGTERM signal

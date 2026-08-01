@@ -48,9 +48,26 @@ result into one `bufio.Writer`, and flushes **once** — N replies, one syscall.
 sleeps again.
 
 ### DataStore
-`map[string]*list.Element` + `container/list` for exact LRU (front = MRU), entries
-carrying an `expiresAt`. Touched only by the store goroutine, so it needs no locks
-of its own.
+`map[string]int32` into a chunked `[][]entry`, with the exact LRU list built from
+`prev`/`next` **slice indices** rather than pointers (front = MRU). Touched only by
+the store goroutine, so it needs no locks of its own.
+
+Index-based because the GC's mark phase scales with the number of pointers it has to
+trace, and a cache is the one structure guaranteed to hold millions of live objects.
+`container/list` costs two heap allocations and roughly eight pointer words per
+entry; this costs none and three. It is not pointer-free — `entry` still holds two
+string headers — and getting to zero would mean packing keys and values into a byte
+arena and storing offsets.
+
+Storage is chunked rather than one growing slice for two reasons: growth never
+copies, which matters because the store goroutine is the whole server's critical
+path and a multi-megabyte memmove on it stalls every client; and entry addresses
+never move, so an `*entry` stays valid across other calls.
+
+Bounded by a `-maxmemory` byte budget, counting value bytes only. Eviction takes from
+the list tail until the cache fits, stopping with one entry left — so a single value
+larger than the entire budget is kept rather than rejected, and the cache sits over
+budget until the next `Set` corrects it.
 
 ## Design decisions
 
@@ -180,7 +197,7 @@ connection's batch contiguously and never interleave within it.
 | Command execution | 1 store goroutine | 1 main thread — *even with `io-threads` on* |
 | Batching | Opportunistic: take what's buffered | Same idea — reads up to 16KB into a query buffer and executes every complete command found in it |
 | Scheduling | Round-robin scan of per-conn doorbells, parked on a shared `wakeup` | Readiness from `epoll`; with `io-threads`, the main thread fans work out to the pool and **spin-waits for all of them** before executing |
-| LRU | Exact, `container/list` | *Approximated* — samples `maxmemory-samples` (default 5) keys and evicts the oldest, using a 24-bit clock in the object header. A true LRU list costs too much memory and pointer churn at scale. LFU also available |
+| LRU | Exact, index-based intrusive list | *Approximated* — samples `maxmemory-samples` (default 5) keys and evicts the oldest, using a 24-bit clock in the object header. A true LRU list costs too much memory and pointer churn at scale. LFU also available |
 | TTL | Full sweep on a ticker | `activeExpireCycle`: samples 20 random keys from the expires dict, repeats while >25% turn out to be expired, bounded by a CPU-time budget |
 | Output limits | Bounded outbox, pause then disconnect | `client-output-buffer-limit`, with soft/hard thresholds — but **unlimited for normal clients by default**, since request/response is self-limiting; the limits exist for pub/sub and replicas, which push unsolicited data |
 | Persistence | None | RDB snapshots + AOF |

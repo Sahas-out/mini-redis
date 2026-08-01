@@ -117,6 +117,7 @@ func (c *Conn) submit(ctx context.Context, batch []resp.Command) bool {
 		// are not implementing flow control, only declining to defeat the flow
 		// control TCP already provides.
 		select {
+		// my : wait for signal from store in channel inSpace (you have more space now)
 		case <-c.inSpace:
 		case <-c.done:
 			return false
