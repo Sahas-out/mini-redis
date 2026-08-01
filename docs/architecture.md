@@ -38,14 +38,41 @@ see *Keep bytes off the store*.
 
 ### Store (exactly one, globally)
 The single serialization point. Scans connections round-robin, takes one connection's
-batch at a time via an O(1) swap, executes the commands against the data structure, and pushes
-typed `Result` values to that connection's outbox. Never blocks on a sender. Later
+batch at a time via an O(1) swap, hands each command to the API package, and pushes the
+typed `Result` values back to that connection's outbox. Never blocks on a sender. Later
 also drives the TTL sweep from the same loop.
 
 ### Sender (one per connection)
 Blocks until its outbox is non-empty, drains the **whole** outbox, serializes every
 result into one `bufio.Writer`, and flushes **once** — N replies, one syscall. Then
 sleeps again.
+
+### API (the command set)
+Parsed `Command` in, typed `Result` out. A table maps each verb to its arity contract
+and its implementation, so every command gets the same arity error without restating
+it. It lives in its own package rather than inside the store because with hashes and
+lists the dispatch is a few hundred lines, and burying that in the scheduler loop
+hides what the store file is actually about.
+
+**Hashes and lists are composed from ordinary cache entries**, not given their own
+storage — the cache stays a flat string map. A hash is a metadata key holding its
+field names plus one key per field; a list is a metadata key holding `start` and `end`
+plus one key per element. Prefixed namespaces (`\x00h:`, `\x00H:`, `\x00l:`, `\x00L:`)
+keep the three from colliding with each other or with plain keys, and a `WRONGTYPE`
+guard enforces that a name holds only one shape at a time.
+
+List indices are a half-open range that drifts outward — `LPUSH` decrements `start`,
+`RPUSH` increments `end` — so nothing is ever renumbered and every push and pop is
+O(1) regardless of length.
+
+The cost of layering on the cache, stated plainly: **eviction is not aware of
+aggregates.** A field or element can be evicted while its metadata survives, so reads
+have to degrade rather than break. `HGETALL` drops holes (the flat field/value
+encoding gives a client no way to distinguish a nil value from a missing pair, so
+emitting one would misalign everything after it); `LRANGE` keeps them as nils
+(positions *are* the answer there). The field list stays the source of truth for
+membership, so a hash self-heals on the next write. `DBSIZE` likewise reports raw
+entries, so a 3-field hash counts as 4.
 
 ### DataStore
 `map[string]int32` into a chunked `[][]entry`, with the exact LRU list built from
@@ -200,6 +227,7 @@ connection's batch contiguously and never interleave within it.
 | LRU | Exact, index-based intrusive list | *Approximated* — samples `maxmemory-samples` (default 5) keys and evicts the oldest, using a 24-bit clock in the object header. A true LRU list costs too much memory and pointer churn at scale. LFU also available |
 | TTL | Full sweep on a ticker | `activeExpireCycle`: samples 20 random keys from the expires dict, repeats while >25% turn out to be expired, bounded by a CPU-time budget |
 | Output limits | Bounded outbox, pause then disconnect | `client-output-buffer-limit`, with soft/hard thresholds — but **unlimited for normal clients by default**, since request/response is self-limiting; the limits exist for pub/sub and replicas, which push unsolicited data |
+| Aggregates | Hashes and lists composed from flat cache keys; eviction can take an element out from under one | Native object types (`robj`) with their own encodings — listpack for small, quicklist/hashtable for large — evicted as whole objects |
 | Persistence | None | RDB snapshots + AOF |
 
 Worth noting:

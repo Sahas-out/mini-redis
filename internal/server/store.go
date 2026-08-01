@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/Sahas-out/mini-redis/internal/api"
 	"github.com/Sahas-out/mini-redis/internal/cache"
 	"github.com/Sahas-out/mini-redis/internal/resp"
 )
@@ -177,81 +178,9 @@ func removeConn(conns []*Conn, target *Conn) []*Conn {
 func (s *Store) execute(cmds []resp.Command) []resp.Result {
 	s.results = s.results[:0]
 	for _, cmd := range cmds {
-		s.results = append(s.results, s.executeOne(cmd))
+		s.results = append(s.results, api.Execute(s.data, cmd))
 	}
 	return s.results
-}
-
-func (s *Store) executeOne(cmd resp.Command) resp.Result {
-	// A command the receiver could not parse. It occupies a slot in the batch
-	// purely so that its error keeps its place in the reply stream.
-	if cmd.Err != "" {
-		return resp.Error("ERR %s", cmd.Err)
-	}
-
-	switch cmd.Name {
-	case "PING":
-		switch len(cmd.Args) {
-		case 0:
-			return resp.Simple("PONG")
-		case 1:
-			return resp.Bulk(cmd.Args[0])
-		}
-
-	case "ECHO":
-		if len(cmd.Args) == 1 {
-			return resp.Bulk(cmd.Args[0])
-		}
-
-	case "GET":
-		if len(cmd.Args) == 1 {
-			if v, ok := s.data.Get(cmd.Args[0]); ok {
-				return resp.Bulk(v)
-			}
-			return resp.Nil()
-		}
-
-	case "SET":
-		// Only the two-argument form for now. EX/PX and the other options
-		// arrive with the TTL iteration.
-		if len(cmd.Args) == 2 {
-			s.data.Set(cmd.Args[0], cmd.Args[1])
-			return resp.Simple("OK")
-		}
-
-	case "DEL":
-		if len(cmd.Args) >= 1 {
-			n := 0
-			for _, key := range cmd.Args {
-				if s.data.Delete(key) {
-					n++
-				}
-			}
-			return resp.Int(int64(n))
-		}
-
-	case "EXISTS":
-		if len(cmd.Args) >= 1 {
-			n := 0
-			for _, key := range cmd.Args {
-				if s.data.Exists(key) {
-					n++
-				}
-			}
-			return resp.Int(int64(n))
-		}
-
-	case "DBSIZE":
-		if len(cmd.Args) == 0 {
-			return resp.Int(int64(s.data.Len()))
-		}
-
-	default:
-		return resp.Error("ERR unknown command '%s'", cmd.Name)
-	}
-
-	// Every known command that fell through did so on arity.
-	return resp.Error("ERR wrong number of arguments for '%s' command", cmd.Name)
 }
 
 // deliver hands a batch of replies to a connection's sender.

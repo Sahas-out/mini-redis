@@ -60,21 +60,28 @@ const (
 	KindInt                // :42\r\n
 	KindBulk               // $5\r\nhello\r\n
 	KindNil                // $-1\r\n — "no such key"
+	KindArray              // *2\r\n$1\r\na\r\n$1\r\nb\r\n
 )
 
 // Result is one reply. It is a value type on purpose: results are copied into
 // a connection's outbox and the store must not retain a pointer into anything
 // a sender goroutine will later touch.
+//
+// Elems makes that copy shallow, which is safe only because array replies are
+// built fresh per command and never reused — unlike the store's results
+// scratch, which is.
 type Result struct {
-	Kind Kind
-	Str  string
-	Int  int64
+	Kind  Kind
+	Str   string
+	Int   int64
+	Elems []Result
 }
 
-func Simple(s string) Result { return Result{Kind: KindSimple, Str: s} }
-func Bulk(s string) Result   { return Result{Kind: KindBulk, Str: s} }
-func Int(n int64) Result     { return Result{Kind: KindInt, Int: n} }
-func Nil() Result            { return Result{Kind: KindNil} }
+func Simple(s string) Result    { return Result{Kind: KindSimple, Str: s} }
+func Bulk(s string) Result      { return Result{Kind: KindBulk, Str: s} }
+func Int(n int64) Result        { return Result{Kind: KindInt, Int: n} }
+func Nil() Result               { return Result{Kind: KindNil} }
+func Array(el ...Result) Result { return Result{Kind: KindArray, Elems: el} }
 
 // Error builds an error reply. By convention the message starts with an
 // upper-case code, e.g. Error("ERR unknown command %q", name).
@@ -106,6 +113,20 @@ func Write(w *bufio.Writer, res Result) error {
 		w.WriteString(res.Str)
 	case KindNil:
 		w.WriteString("$-1")
+	case KindArray:
+		// Returns early: the header carries its own terminator and each element
+		// writes its own, so the trailing WriteString below would add a stray one.
+		w.WriteByte('*')
+		w.WriteString(strconv.Itoa(len(res.Elems)))
+		if _, err := w.WriteString("\r\n"); err != nil {
+			return err
+		}
+		for _, el := range res.Elems {
+			if err := Write(w, el); err != nil {
+				return err
+			}
+		}
+		return nil
 	default:
 		return fmt.Errorf("resp: unknown result kind %d", res.Kind)
 	}
