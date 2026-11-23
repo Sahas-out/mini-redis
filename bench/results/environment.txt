@@ -1,0 +1,10 @@
+date:        2026-08-01T20:24:53+05:30
+kernel:      Linux 7.0.0-28-generic
+cpu:         AMD Ryzen 7 7735HS with Radeon Graphics
+cores:       16
+governor:    powersave
+memory:      12.7 GiB
+go:          go1.26.5
+redis:       v=8.10.0
+benchmark:   8.10.0
+mini-redis:  4bf1c5b

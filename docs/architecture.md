@@ -230,6 +230,12 @@ connection's batch contiguously and never interleave within it.
 | Aggregates | Hashes and lists composed from flat cache keys; eviction can take an element out from under one | Native object types (`robj`) with their own encodings — listpack for small, quicklist/hashtable for large — evicted as whole objects |
 | Persistence | None | RDB snapshots + AOF |
 
+Measured against real Redis on SET and GET: `benchmarks.md`. The short version is that
+round-trip latency is identical, we win on throughput and tail latency by spending
+several cores where Redis spends one, and `redis --io-threads 4` beats us on both
+axes without pipelining. Numbers live there rather than here, so they can be
+regenerated without touching this document.
+
 Worth noting:
 
 - **Our design is closest to Redis 6's threaded I/O**, arrived at independently:
